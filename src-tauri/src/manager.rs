@@ -706,6 +706,7 @@ impl ProcessManager {
                 port: s.config.port,
                 auto_restart: s.config.auto_restart,
                 venv: s.config.venv.clone(),
+                env: s.config.env.clone(),
                 shortcut: s.config.shortcut.clone(),
                 pid: pid_val,
                 status: s.status.clone(),

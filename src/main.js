@@ -21,6 +21,7 @@ let isResizingSplit = false;
 let startY = 0;
 let startH = 0;
 let activeDownloadId = null;
+let pendingServiceEnv = null;
 
 // ========================================================
 // 1. INITIALIZATION & TAB SWITCHING
@@ -196,6 +197,14 @@ function setupSplitHandle() {
 }
 
 function setupServices() {
+  const groupSelect = document.getElementById("select-service-group");
+  if (groupSelect) {
+    groupSelect.addEventListener("change", () => {
+      selectedGroup = groupSelect.value || "ALL";
+      pollServices();
+    });
+  }
+
   document.getElementById("btn-start-all").addEventListener("click", () => invoke("start_all"));
   document.getElementById("btn-stop-all").addEventListener("click", () => invoke("stop_all"));
   document.getElementById("btn-restart-all").addEventListener("click", () => invoke("restart_all"));
@@ -260,6 +269,7 @@ function setupServices() {
   // Add Service Modal
   const modalService = document.getElementById("modal-service");
   document.getElementById("btn-add-service").addEventListener("click", () => {
+    pendingServiceEnv = null;
     document.getElementById("modal-service-title").textContent = "➕ Add New Service";
     document.getElementById("input-service-oldname").value = "";
     document.getElementById("input-service-name").value = "";
@@ -316,7 +326,12 @@ function setupServices() {
       chordKeys = [];
     });
   }
-  document.getElementById("btn-cancel-service").addEventListener("click", () => modalService.classList.add("hidden"));
+  const closeServiceModal = () => {
+    pendingServiceEnv = null;
+    modalService.classList.add("hidden");
+  };
+  document.getElementById("btn-cancel-service")?.addEventListener("click", closeServiceModal);
+  document.getElementById("btn-close-service-modal")?.addEventListener("click", closeServiceModal);
 
   document.getElementById("btn-detect-venv").addEventListener("click", async () => {
     const cwd = document.getElementById("input-service-cwd").value;
@@ -348,14 +363,24 @@ function setupServices() {
       return;
     }
 
-    const cfg = { name, group, command, cwd, port, auto_restart, venv, shortcut };
+    const summary = await invoke("get_manager_summary");
+    const existingNames = new Set((summary?.services || []).map((it) => it.name));
+    if ((!oldName && existingNames.has(name)) || (oldName && name !== oldName && existingNames.has(name))) {
+      alert(`A service named '${name}' already exists. Please choose a different name.`);
+      return;
+    }
+
+    const cfg = { name, group, command, cwd, port, auto_restart, venv, env: pendingServiceEnv, shortcut };
 
     if (oldName) {
       await invoke("update_service", { oldName, config: cfg, restart: true });
+      showToast(`Updated service '${name}'`, "success");
     } else {
       await invoke("add_service", { config: cfg, autoStart: false });
+      showToast(`Added service '${name}'`, "success");
     }
 
+    pendingServiceEnv = null;
     modalService.classList.add("hidden");
     pollServices();
   });
@@ -487,8 +512,8 @@ async function pollServices() {
     adminBadge.className = "badge badge-admin";
   }
 
-  // Group Pills
-  renderGroupPills(summary.groups, summary.services.length);
+  // Group Dropdown
+  renderGroupDropdown(summary.groups, summary.services.length);
 
   // Filter Services
   const filtered = selectedGroup === "ALL"
@@ -498,23 +523,46 @@ async function pollServices() {
   renderServicesTable(filtered);
 }
 
-function renderGroupPills(groups, totalCount) {
-  const container = document.getElementById("group-pills");
-  let html = `<button class="pill ${selectedGroup === "ALL" ? "active" : ""}" data-group="ALL">🌐 ALL (${totalCount})</button>`;
+function renderGroupDropdown(groups, totalCount) {
+  const select = document.getElementById("select-service-group");
+  if (!select) return;
 
-  groups.forEach((g) => {
-    const isAct = selectedGroup.toLowerCase() === g.name.toLowerCase();
-    html += `<button class="pill ${isAct ? "active" : ""}" data-group="${g.name}">📁 ${g.name} (${g.running}/${g.total})</button>`;
-  });
+  if (
+    selectedGroup !== "ALL" &&
+    !groups.some((g) => g.name.toLowerCase() === selectedGroup.toLowerCase())
+  ) {
+    selectedGroup = "ALL";
+  }
 
-  container.innerHTML = html;
+  const desired = [
+    { value: "ALL", label: `🌐 ALL (${totalCount})` },
+    ...groups.map((g) => ({
+      value: g.name,
+      label: `📁 ${g.name} (${g.running}/${g.total})`,
+    })),
+  ];
 
-  container.querySelectorAll(".pill").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      selectedGroup = btn.getAttribute("data-group");
-      pollServices();
+  const sameStructure =
+    select.options.length === desired.length &&
+    Array.from(select.options).every((opt, idx) => opt.value === desired[idx].value);
+
+  if (sameStructure) {
+    desired.forEach((item, idx) => {
+      if (select.options[idx].textContent !== item.label) {
+        select.options[idx].textContent = item.label;
+      }
     });
-  });
+  } else {
+    select.innerHTML = desired
+      .map((item) => `<option value="${escapeAttr(item.value)}">${escapeHtml(item.label)}</option>`)
+      .join("");
+  }
+
+  const matched = desired.find((item) => item.value.toLowerCase() === selectedGroup.toLowerCase());
+  const targetValue = matched ? matched.value : "ALL";
+  if (select.value !== targetValue) {
+    select.value = targetValue;
+  }
 }
 
 function renderServicesTable(services) {
@@ -536,15 +584,17 @@ function renderServicesTable(services) {
     const ramRestarts = `${s.memory_mb > 0 ? `${s.memory_mb} MB` : "-"} (${s.restarts}r)`;
     const uptime = s.uptime_seconds > 0 ? `${s.uptime_seconds}s` : "-";
 
+    const safeNameArg = escapeAttr(JSON.stringify(s.name));
+
     html += `
       <tr>
         <td>
           <div class="service-name-cell">
-            <span class="service-name">${s.name}</span>
-            ${s.shortcut ? `<span class="shortcut-badge">${s.shortcut}</span>` : ""}
+            <span class="service-name">${escapeHtml(s.name)}</span>
+            ${s.shortcut ? `<span class="shortcut-badge">${escapeHtml(s.shortcut)}</span>` : ""}
           </div>
         </td>
-        <td><span class="badge badge-subtle">${s.group}</span></td>
+        <td><span class="badge badge-subtle">${escapeHtml(s.group)}</span></td>
         <td><span class="status-dot ${statusClass}">${statusDot}</span></td>
         <td>${portPid}</td>
         <td><code>${ramRestarts}</code></td>
@@ -556,13 +606,14 @@ function renderServicesTable(services) {
                 🌐 Open
               </button>
             ` : ""}
-            <button class="btn btn-sm ${isRunning ? "btn-rose" : "btn-emerald"}" onclick="window.toggleService('${s.name}', ${isRunning})">
+            <button class="btn btn-sm ${isRunning ? "btn-rose" : "btn-emerald"}" onclick="window.toggleService(${safeNameArg}, ${isRunning})">
               ${isRunning ? "⏹ Stop" : "▶ Start"}
             </button>
-            <button class="btn btn-sm btn-secondary" onclick="window.restartService('${s.name}')">🔄</button>
-            <button class="btn btn-sm btn-secondary" onclick="window.inspectLogs('${s.name}')">📜</button>
-            <button class="btn btn-sm btn-secondary" onclick="window.editService('${s.name}')">✏️</button>
-            <button class="btn btn-sm btn-rose" onclick="window.deleteService('${s.name}')">🗑️</button>
+            <button class="btn btn-sm btn-secondary" onclick="window.restartService(${safeNameArg})" title="Restart service">🔄</button>
+            <button class="btn btn-sm btn-secondary" onclick="window.inspectLogs(${safeNameArg})" title="View logs">📜</button>
+            <button class="btn btn-sm btn-secondary" onclick="window.duplicateService(${safeNameArg})" title="Duplicate service">📋</button>
+            <button class="btn btn-sm btn-secondary" onclick="window.editService(${safeNameArg})" title="Edit service">✏️</button>
+            <button class="btn btn-sm btn-rose" onclick="window.deleteService(${safeNameArg})" title="Delete service">🗑️</button>
           </div>
         </td>
       </tr>
@@ -998,6 +1049,7 @@ window.editService = async (name) => {
   const s = summary.services.find((it) => it.name === name);
   if (!s) return;
 
+  pendingServiceEnv = s.env || null;
   document.getElementById("modal-service-title").textContent = `✏️ Edit Service '${name}'`;
   document.getElementById("input-service-oldname").value = s.name;
   document.getElementById("input-service-name").value = s.name;
@@ -1009,6 +1061,42 @@ window.editService = async (name) => {
   document.getElementById("input-service-shortcut").value = s.shortcut || "";
   document.getElementById("chk-service-autorestart").checked = s.auto_restart;
   document.getElementById("modal-service").classList.remove("hidden");
+};
+
+window.duplicateService = async (name) => {
+  const summary = await invoke("get_manager_summary");
+  const services = summary?.services || [];
+  const s = services.find((it) => it.name === name);
+  if (!s) return;
+
+  const existingNames = new Set(services.map((it) => it.name));
+  let copyName = `${s.name} (Copy)`;
+  let counter = 2;
+  while (existingNames.has(copyName)) {
+    copyName = `${s.name} (Copy ${counter})`;
+    counter++;
+  }
+
+  pendingServiceEnv = s.env || null;
+  document.getElementById("modal-service-title").textContent = `📋 Duplicate Service '${name}'`;
+  document.getElementById("input-service-oldname").value = "";
+  document.getElementById("input-service-name").value = copyName;
+  document.getElementById("input-service-group").value = s.group;
+  document.getElementById("input-service-cmd").value = s.command;
+  document.getElementById("input-service-cwd").value = s.cwd;
+  document.getElementById("input-service-port").value = s.port || "";
+  document.getElementById("input-service-venv").value = s.venv || "";
+  document.getElementById("input-service-shortcut").value = "";
+  document.getElementById("chk-service-autorestart").checked = s.auto_restart;
+  document.getElementById("modal-service").classList.remove("hidden");
+
+  setTimeout(() => {
+    const nameInput = document.getElementById("input-service-name");
+    if (nameInput) {
+      nameInput.focus();
+      nameInput.select();
+    }
+  }, 50);
 };
 
 window.deleteService = async (name) => {
@@ -1534,6 +1622,15 @@ function escapeHtml(text) {
   const div = document.createElement("div");
   div.textContent = text || "";
   return div.innerHTML;
+}
+
+function escapeAttr(text) {
+  return String(text ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
 }
 
 function escapeJs(str) {
