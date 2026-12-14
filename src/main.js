@@ -21,6 +21,7 @@ let isResizingSplit = false;
 let startY = 0;
 let startH = 0;
 let activeDownloadId = null;
+let pendingServiceEnv = null;
 
 // ========================================================
 // 1. INITIALIZATION & TAB SWITCHING
@@ -260,6 +261,7 @@ function setupServices() {
   // Add Service Modal
   const modalService = document.getElementById("modal-service");
   document.getElementById("btn-add-service").addEventListener("click", () => {
+    pendingServiceEnv = null;
     document.getElementById("modal-service-title").textContent = "➕ Add New Service";
     document.getElementById("input-service-oldname").value = "";
     document.getElementById("input-service-name").value = "";
@@ -316,7 +318,12 @@ function setupServices() {
       chordKeys = [];
     });
   }
-  document.getElementById("btn-cancel-service").addEventListener("click", () => modalService.classList.add("hidden"));
+  const closeServiceModal = () => {
+    pendingServiceEnv = null;
+    modalService.classList.add("hidden");
+  };
+  document.getElementById("btn-cancel-service")?.addEventListener("click", closeServiceModal);
+  document.getElementById("btn-close-service-modal")?.addEventListener("click", closeServiceModal);
 
   document.getElementById("btn-detect-venv").addEventListener("click", async () => {
     const cwd = document.getElementById("input-service-cwd").value;
@@ -348,14 +355,24 @@ function setupServices() {
       return;
     }
 
-    const cfg = { name, group, command, cwd, port, auto_restart, venv, shortcut };
+    const summary = await invoke("get_manager_summary");
+    const existingNames = new Set((summary?.services || []).map((it) => it.name));
+    if ((!oldName && existingNames.has(name)) || (oldName && name !== oldName && existingNames.has(name))) {
+      alert(`A service named '${name}' already exists. Please choose a different name.`);
+      return;
+    }
+
+    const cfg = { name, group, command, cwd, port, auto_restart, venv, env: pendingServiceEnv, shortcut };
 
     if (oldName) {
       await invoke("update_service", { oldName, config: cfg, restart: true });
+      showToast(`Updated service '${name}'`, "success");
     } else {
       await invoke("add_service", { config: cfg, autoStart: false });
+      showToast(`Added service '${name}'`, "success");
     }
 
+    pendingServiceEnv = null;
     modalService.classList.add("hidden");
     pollServices();
   });
@@ -536,15 +553,17 @@ function renderServicesTable(services) {
     const ramRestarts = `${s.memory_mb > 0 ? `${s.memory_mb} MB` : "-"} (${s.restarts}r)`;
     const uptime = s.uptime_seconds > 0 ? `${s.uptime_seconds}s` : "-";
 
+    const safeNameArg = escapeAttr(JSON.stringify(s.name));
+
     html += `
       <tr>
         <td>
           <div class="service-name-cell">
-            <span class="service-name">${s.name}</span>
-            ${s.shortcut ? `<span class="shortcut-badge">${s.shortcut}</span>` : ""}
+            <span class="service-name">${escapeHtml(s.name)}</span>
+            ${s.shortcut ? `<span class="shortcut-badge">${escapeHtml(s.shortcut)}</span>` : ""}
           </div>
         </td>
-        <td><span class="badge badge-subtle">${s.group}</span></td>
+        <td><span class="badge badge-subtle">${escapeHtml(s.group)}</span></td>
         <td><span class="status-dot ${statusClass}">${statusDot}</span></td>
         <td>${portPid}</td>
         <td><code>${ramRestarts}</code></td>
@@ -556,13 +575,14 @@ function renderServicesTable(services) {
                 🌐 Open
               </button>
             ` : ""}
-            <button class="btn btn-sm ${isRunning ? "btn-rose" : "btn-emerald"}" onclick="window.toggleService('${s.name}', ${isRunning})">
+            <button class="btn btn-sm ${isRunning ? "btn-rose" : "btn-emerald"}" onclick="window.toggleService(${safeNameArg}, ${isRunning})">
               ${isRunning ? "⏹ Stop" : "▶ Start"}
             </button>
-            <button class="btn btn-sm btn-secondary" onclick="window.restartService('${s.name}')">🔄</button>
-            <button class="btn btn-sm btn-secondary" onclick="window.inspectLogs('${s.name}')">📜</button>
-            <button class="btn btn-sm btn-secondary" onclick="window.editService('${s.name}')">✏️</button>
-            <button class="btn btn-sm btn-rose" onclick="window.deleteService('${s.name}')">🗑️</button>
+            <button class="btn btn-sm btn-secondary" onclick="window.restartService(${safeNameArg})" title="Restart service">🔄</button>
+            <button class="btn btn-sm btn-secondary" onclick="window.inspectLogs(${safeNameArg})" title="View logs">📜</button>
+            <button class="btn btn-sm btn-secondary" onclick="window.duplicateService(${safeNameArg})" title="Duplicate service">📋</button>
+            <button class="btn btn-sm btn-secondary" onclick="window.editService(${safeNameArg})" title="Edit service">✏️</button>
+            <button class="btn btn-sm btn-rose" onclick="window.deleteService(${safeNameArg})" title="Delete service">🗑️</button>
           </div>
         </td>
       </tr>
@@ -998,6 +1018,7 @@ window.editService = async (name) => {
   const s = summary.services.find((it) => it.name === name);
   if (!s) return;
 
+  pendingServiceEnv = s.env || null;
   document.getElementById("modal-service-title").textContent = `✏️ Edit Service '${name}'`;
   document.getElementById("input-service-oldname").value = s.name;
   document.getElementById("input-service-name").value = s.name;
@@ -1009,6 +1030,42 @@ window.editService = async (name) => {
   document.getElementById("input-service-shortcut").value = s.shortcut || "";
   document.getElementById("chk-service-autorestart").checked = s.auto_restart;
   document.getElementById("modal-service").classList.remove("hidden");
+};
+
+window.duplicateService = async (name) => {
+  const summary = await invoke("get_manager_summary");
+  const services = summary?.services || [];
+  const s = services.find((it) => it.name === name);
+  if (!s) return;
+
+  const existingNames = new Set(services.map((it) => it.name));
+  let copyName = `${s.name} (Copy)`;
+  let counter = 2;
+  while (existingNames.has(copyName)) {
+    copyName = `${s.name} (Copy ${counter})`;
+    counter++;
+  }
+
+  pendingServiceEnv = s.env || null;
+  document.getElementById("modal-service-title").textContent = `📋 Duplicate Service '${name}'`;
+  document.getElementById("input-service-oldname").value = "";
+  document.getElementById("input-service-name").value = copyName;
+  document.getElementById("input-service-group").value = s.group;
+  document.getElementById("input-service-cmd").value = s.command;
+  document.getElementById("input-service-cwd").value = s.cwd;
+  document.getElementById("input-service-port").value = s.port || "";
+  document.getElementById("input-service-venv").value = s.venv || "";
+  document.getElementById("input-service-shortcut").value = "";
+  document.getElementById("chk-service-autorestart").checked = s.auto_restart;
+  document.getElementById("modal-service").classList.remove("hidden");
+
+  setTimeout(() => {
+    const nameInput = document.getElementById("input-service-name");
+    if (nameInput) {
+      nameInput.focus();
+      nameInput.select();
+    }
+  }, 50);
 };
 
 window.deleteService = async (name) => {
@@ -1534,6 +1591,15 @@ function escapeHtml(text) {
   const div = document.createElement("div");
   div.textContent = text || "";
   return div.innerHTML;
+}
+
+function escapeAttr(text) {
+  return String(text ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
 }
 
 function escapeJs(str) {

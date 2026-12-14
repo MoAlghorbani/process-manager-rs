@@ -45,6 +45,8 @@ pub struct ServiceStatusReport {
     pub port: Option<u16>,
     pub auto_restart: bool,
     pub venv: Option<String>,
+    #[serde(default)]
+    pub env: Option<HashMap<String, String>>,
     pub shortcut: Option<String>,
     pub pid: Option<u32>,
     pub status: String, // "stopped", "running", "crashed", "restarting"
