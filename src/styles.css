@@ -473,7 +473,48 @@ textarea:focus {
 
 .toolbar-left {
   flex: 1;
-  overflow: hidden;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.group-select-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.group-select-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.group-select {
+  background: #161616;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 6px 12px;
+  min-width: 190px;
+  max-width: 280px;
+  cursor: pointer;
+  outline: none;
+  transition: border-color 0.2s, background 0.2s;
+}
+
+.group-select:hover {
+  background: #1e1e1e;
+  border-color: var(--border-medium);
+}
+
+.group-select:focus {
+  border-color: var(--accent-red);
+  box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.2);
 }
 
 .pills-scroll {

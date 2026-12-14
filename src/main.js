@@ -197,6 +197,14 @@ function setupSplitHandle() {
 }
 
 function setupServices() {
+  const groupSelect = document.getElementById("select-service-group");
+  if (groupSelect) {
+    groupSelect.addEventListener("change", () => {
+      selectedGroup = groupSelect.value || "ALL";
+      pollServices();
+    });
+  }
+
   document.getElementById("btn-start-all").addEventListener("click", () => invoke("start_all"));
   document.getElementById("btn-stop-all").addEventListener("click", () => invoke("stop_all"));
   document.getElementById("btn-restart-all").addEventListener("click", () => invoke("restart_all"));
@@ -504,8 +512,8 @@ async function pollServices() {
     adminBadge.className = "badge badge-admin";
   }
 
-  // Group Pills
-  renderGroupPills(summary.groups, summary.services.length);
+  // Group Dropdown
+  renderGroupDropdown(summary.groups, summary.services.length);
 
   // Filter Services
   const filtered = selectedGroup === "ALL"
@@ -515,23 +523,46 @@ async function pollServices() {
   renderServicesTable(filtered);
 }
 
-function renderGroupPills(groups, totalCount) {
-  const container = document.getElementById("group-pills");
-  let html = `<button class="pill ${selectedGroup === "ALL" ? "active" : ""}" data-group="ALL">🌐 ALL (${totalCount})</button>`;
+function renderGroupDropdown(groups, totalCount) {
+  const select = document.getElementById("select-service-group");
+  if (!select) return;
 
-  groups.forEach((g) => {
-    const isAct = selectedGroup.toLowerCase() === g.name.toLowerCase();
-    html += `<button class="pill ${isAct ? "active" : ""}" data-group="${g.name}">📁 ${g.name} (${g.running}/${g.total})</button>`;
-  });
+  if (
+    selectedGroup !== "ALL" &&
+    !groups.some((g) => g.name.toLowerCase() === selectedGroup.toLowerCase())
+  ) {
+    selectedGroup = "ALL";
+  }
 
-  container.innerHTML = html;
+  const desired = [
+    { value: "ALL", label: `🌐 ALL (${totalCount})` },
+    ...groups.map((g) => ({
+      value: g.name,
+      label: `📁 ${g.name} (${g.running}/${g.total})`,
+    })),
+  ];
 
-  container.querySelectorAll(".pill").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      selectedGroup = btn.getAttribute("data-group");
-      pollServices();
+  const sameStructure =
+    select.options.length === desired.length &&
+    Array.from(select.options).every((opt, idx) => opt.value === desired[idx].value);
+
+  if (sameStructure) {
+    desired.forEach((item, idx) => {
+      if (select.options[idx].textContent !== item.label) {
+        select.options[idx].textContent = item.label;
+      }
     });
-  });
+  } else {
+    select.innerHTML = desired
+      .map((item) => `<option value="${escapeAttr(item.value)}">${escapeHtml(item.label)}</option>`)
+      .join("");
+  }
+
+  const matched = desired.find((item) => item.value.toLowerCase() === selectedGroup.toLowerCase());
+  const targetValue = matched ? matched.value : "ALL";
+  if (select.value !== targetValue) {
+    select.value = targetValue;
+  }
 }
 
 function renderServicesTable(services) {
